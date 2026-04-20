@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskMaster Cloud - Firebase</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getDatabase, ref, set, push, onValue, update, remove } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        // --- CONFIGURACIÓN DE TU FIREBASE (REEMPLAZA ESTO) ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyCmQvY1FVo9S-nE6iHfObqt43Gk8px-rss",
+            authDomain: "tareas2026v2.firebaseapp.com",
+            databaseURL: "https://tareas2026v2-default-rtdb.firebaseio.com",
+            projectId: "tareas2026v2",
+            storageBucket: "tareas2026v2.firebasestorage.app",
+            messagingSenderId: "329781341969",
+            appId: "1:329781341969:web:c4a49f0feedc7f1f31a6b0"
+        };
+
+        // Inicializar Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        // Variables Globales
+        let currentUser = '';
+        let lastAlertDate = localStorage.getItem('lastAlertDate') || '';
+
+        // Funciones accesibles desde el HTML
+        window.startApp = (role) => {
+            currentUser = role;
+            document.getElementById('view-login').classList.add('hidden');
+            document.getElementById('view-app').classList.remove('hidden');
+            document.getElementById('user-title').innerText = "Hola, " + role.toUpperCase();
+            
+            if(role === 'jefe') {
+                document.getElementById('panel-jefe').classList.remove('hidden');
+                document.getElementById('section-daily').classList.remove('hidden');
+                document.getElementById('goal-input-area').classList.remove('hidden');
+                document.getElementById('reset-container').classList.remove('hidden');
+            } else if (role === 'view_only') {
+                document.getElementById('section-daily').classList.remove('hidden');
+                document.getElementById('panel-tasks').classList.add('hidden');
+                document.getElementById('panel-archive').classList.add('hidden');
+            }
+
+            escucharDatos();
+        };
+
+        // Escuchar cambios en tiempo real
+        function escucharDatos() {
+            const dbRef = ref(db, 'taskmaster');
+            onValue(dbRef, (snapshot) => {
+                const data = snapshot.val() || { tasks: {}, goals: {}, forceAlert: false };
+                render(data);
+                checkAnnouncement(data.forceAlert);
+            });
+        }
+
+        function checkAnnouncement(force) {
+            const today = new Date().toLocaleDateString();
+            if (lastAlertDate !== today || force) {
+                document.getElementById('announcement-modal').classList.remove('hidden');
+            }
+        }
+
+        window.closeAnnouncement = () => {
+            document.getElementById('announcement-modal').classList.add('hidden');
+            lastAlertDate = new Date().toLocaleDateString();
+            localStorage.setItem('lastAlertDate', lastAlertDate);
+            // Si el aviso fue forzado, solo el usuario local lo deja de ver, 
+            // pero el flag en DB se apaga cuando el JEFE lo decida o lo dejamos como aviso visual.
+        };
+
+        window.createTask = () => {
+            const txt = document.getElementById('in-task').value;
+            const target = document.getElementById('sel-worker').value;
+            if(!txt.trim()) return;
+
+            const now = new Date();
+            const timeStr = now.toLocaleDateString() + " | " + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+
+            const tasksRef = ref(db, 'taskmaster/tasks');
+            const newTaskRef = push(tasksRef);
+            set(newTaskRef, {
+                text: txt,
+                worker: target,
+                done: false,
+                time: timeStr,
+                timestamp: Date.now()
+            });
+            document.getElementById('in-task').value = '';
+        };
+
+        window.finishTask = (id) => {
+            update(ref(db, `taskmaster/tasks/${id}`), { done: true });
+        };
+
+        window.addGoal = () => {
+            const input = document.getElementById('goal-input');
+            if(!input.value.trim()) return;
+            const now = new Date();
+            const stamp = now.toLocaleDateString() + " " + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+
+            const goalsRef = ref(db, 'taskmaster/goals');
+            const newGoalRef = push(goalsRef);
+            set(newGoalRef, { text: input.value, time: stamp, timestamp: Date.now() });
+            input.value = '';
+        };
+
+        window.forceAlert = () => {
+            update(ref(db, 'taskmaster'), { forceAlert: true });
+            setTimeout(() => update(ref(db, 'taskmaster'), { forceAlert: false }), 2000);
+            alert("¡Alerta enviada a todo el equipo!");
+        };
+
+        window.resetSystem = () => {
+            if(confirm("¿Borrar todo permanentemente en la nube?")) {
+                remove(ref(db, 'taskmaster'));
+            }
+        };
+
+        function render(data) {
+            // Render Muro
+            const goalsList = document.getElementById('goal-posts-list');
+            goalsList.innerHTML = '';
+            const goals = data.goals ? Object.entries(data.goals).reverse() : [];
+            goals.forEach(([id, g]) => {
+                goalsList.innerHTML += `<div class="goal-post"><p>${g.text}</p><small>${g.time}</small></div>`;
+            });
+
+            // Render Tareas
+            const activeBox = document.getElementById('list-active');
+            const archiveBox = document.getElementById('list-archived');
+            activeBox.innerHTML = ''; archiveBox.innerHTML = '';
+
+            if (data.tasks) {
+                Object.entries(data.tasks).forEach(([id, t]) => {
+                    if(currentUser !== 'jefe' && t.worker !== currentUser) return;
+                    if(!t.done) {
+                        activeBox.innerHTML += `
+                            <div class="task-item">
+                                <input type="checkbox" onclick="finishTask('${id}')">
+                                <div>
+                                    <b>${t.text}</b><br>
+                                    <small>${t.time} - Para: ${t.worker.toUpperCase()}</small>
+                                </div>
+                            </div>`;
+                    } else {
+                        archiveBox.innerHTML += `
+                            <div class="task-archived">
+                                <span>${t.text}</span><b>✓ ${t.worker.toUpperCase()}</b>
+                            </div>`;
+                    }
+                });
+            }
+        }
+    </script>
+
+    <style>
+        :root { --primary: #4f46e5; --bg: #0f172a; --seal: #10b981; --warning: #f59e0b; }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Poppins', sans-serif; background: var(--bg); color: #334155; display: flex; justify-content: center; padding: 20px; }
+        .container { width: 100%; max-width: 500px; }
+        .hidden { display: none !important; }
+        
+        /* Estilos UI */
+        .glass-panel { background: white; padding: 25px; border-radius: 25px; margin-bottom: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        .profile-card { display: flex; align-items: center; padding: 18px; border: 2px solid #f1f5f9; border-radius: 20px; background: #f8fafc; cursor: pointer; margin-bottom: 12px; }
+        .btn-primary { width: 100%; padding: 14px; border-radius: 12px; border: none; background: var(--primary); color: white; font-weight: 600; cursor: pointer; }
+        
+        /* Modal */
+        #announcement-modal { position: fixed; inset: 0; background: rgba(15,23,42,0.95); display: flex; align-items: center; justify-content: center; z-index: 1000; backdrop-filter: blur(10px); }
+        .announcement-card { background: white; padding: 30px; border-radius: 30px; text-align: center; max-width: 350px; }
+        
+        /* Tareas y Muro */
+        .task-item { background: #f8fafc; padding: 15px; border-radius: 15px; display: flex; align-items: center; gap: 12px; margin-bottom: 10px; border-left: 5px solid var(--primary); }
+        .daily-goals-container { background: #1e293b; border: 2px solid var(--seal); border-radius: 20px; padding: 20px; margin-bottom: 20px; }
+        .goal-post { background: rgba(255,255,255,0.05); padding: 10px; border-radius: 10px; margin-bottom: 8px; border-left: 3px solid var(--seal); color: white; font-size: 14px; }
+        .task-archived { background: rgba(255,255,255,0.05); color: #94a3b8; padding: 10px; border-radius: 10px; margin-bottom: 5px; display: flex; justify-content: space-between; font-size: 12px; }
+        
+        textarea, input, select { width: 100%; padding: 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid #ddd; font-family: inherit; }
+    </style>
+</head>
+<body>
+
+<div id="announcement-modal" class="hidden">
+    <div class="announcement-card">
+        <h2 style="color: var(--warning)">⚠️ Recordatorio</h2>
+        <p>Meta diaria obligatoria:</p>
+        <b style="font-size: 20px; display: block; margin: 15px 0;">MÍNIMO 5 TRABAJOS</b>
+        <button class="btn-primary" onclick="closeAnnouncement()">Entendido</button>
+    </div>
+</div>
+
+<div class="container">
+    <div id="view-login" class="glass-panel" style="text-align: center;">
+        <h1 style="margin-bottom: 20px;">TaskMaster Cloud</h1>
+        <div class="profile-card" onclick="startApp('jefe')">👑 Jefe de Equipo</div>
+        <div class="profile-card" onclick="startApp('carlos')">👨‍🔧 Carlos</div>
+        <div class="profile-card" onclick="startApp('ammy')">👩‍🔧 Ammy</div>
+        <div class="profile-card" onclick="startApp('view_only')">📢 Muro del Día</div>
+    </div>
+
+    <div id="view-app" class="hidden">
+        <div style="display: flex; justify-content: space-between; color: white; margin-bottom: 20px;">
+            <h2 id="user-title">Panel</h2>
+            <button onclick="location.reload()" style="color: white; background: none; border: 1px solid white; padding: 5px 10px; border-radius: 8px;">Salir</button>
+        </div>
+
+        <div id="section-daily" class="daily-goals-container hidden">
+            <h4 style="color: var(--seal); margin-bottom: 10px;">📢 MURO GENERAL</h4>
+            <div id="goal-input-area" class="hidden">
+                <textarea id="goal-input" rows="2" placeholder="Instrucción general..."></textarea>
+                <button class="btn-primary" style="background: var(--seal);" onclick="addGoal()">Publicar</button>
+            </div>
+            <div id="goal-posts-list" style="margin-top: 15px;"></div>
+        </div>
+
+        <div id="panel-jefe" class="glass-panel hidden">
+            <input type="text" id="in-task" placeholder="Nueva tarea...">
+            <select id="sel-worker">
+                <option value="carlos">Carlos</option>
+                <option value="ammy">Ammy</option>
+            </select>
+            <button class="btn-primary" onclick="createTask()">Asignar</button>
+            <button class="btn-primary" style="background: var(--warning); color: #1e293b; margin-top: 10px;" onclick="forceAlert()">📢 Forzar Alerta de Meta</button>
+        </div>
+
+        <div id="panel-tasks" class="glass-panel">
+            <h3>🚀 Pendientes</h3>
+            <div id="list-active"></div>
+        </div>
+
+        <div id="panel-archive">
+            <div id="list-archived"></div>
+            <div id="reset-container" class="hidden" style="text-align: center; margin-top: 20px;">
+                <button onclick="resetSystem()" style="color: #ef4444; background: none; border: none; font-size: 12px; cursor: pointer;">Resetear Base de Datos</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>
